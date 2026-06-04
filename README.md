@@ -21,7 +21,8 @@ career-compound-engine/
 └── setup/
     ├── 01-credentials-setup.md ← Configure before importing workflows
     ├── 02-first-run-checklist.md
-    └── 03-env-variables.md
+    ├── 03-env-variables.md
+    └── 04-composio-setup.md    ← Optional read-only Codex access layer
 ```
 
 ---
@@ -41,6 +42,8 @@ Active loop:
 7. n8n logs the approved post to Airtable Content.
 
 Buffer is intentionally not part of the active flow. Buffer's newer API token behavior blocked direct scheduling, and manual LinkedIn posting keeps the final human review step while content traction is still being validated.
+
+Composio is configured separately as a read-only Codex access layer for selected Notion pages and Gmail messages. It does not replace or duplicate the n8n production workflow.
 
 ---
 

@@ -62,3 +62,19 @@ Workflow 03 - Resume Tailoring is next, but do not activate it until:
 - Master Resume exists as a Notion page or database record.
 - Workflow 03 is updated to read the real resume text, not a hardcoded summary.
 - A test job URL has been selected.
+
+## Composio - Configured
+
+Composio is configured as a narrowly scoped assistant-access layer for Notion and Gmail.
+
+n8n remains the production automation engine. Do not duplicate Workflow 02 in Composio.
+
+Configured server:
+
+- Name: `Career Compound Codex`
+- Gmail: read-only email/message inspection
+- Notion: read-only access to the selected Career Compound Engine pages/databases
+- Sending, modifying, deleting, and broad proxy execution are disabled
+- Authentication is stored locally outside this repository
+
+See `setup/04-composio-setup.md`.
