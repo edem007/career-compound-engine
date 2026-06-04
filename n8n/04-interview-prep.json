@@ -1,0 +1,284 @@
+{
+  "name": "04 - Interview Prep Engine",
+  "nodes": [
+    {
+      "id": "sticky-004",
+      "name": "SETUP NOTES",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-200, 60],
+      "parameters": {
+        "content": "## 04 - Interview Prep Engine\n\nTriggered manually when you have an interview scheduled.\n\n**Webhook payload:**\n```json\n{\n  \"company\": \"Microsoft\",\n  \"role\": \"AI Transformation PM\",\n  \"interview_type\": \"panel\",\n  \"interview_date\": \"2026-06-15\",\n  \"interviewer_names\": \"Sarah Kim, John Davis\",\n  \"notes\": \"Focus on Copilot experience\"\n}\n```\n\n**interview_type options:**\n- hr_screen\n- panel\n- executive\n- case\n- final\n\nGenerates: 20 questions with STAR responses, 10 questions to ask, company alignment points, negotiation note.",
+        "height": 300,
+        "width": 400
+      }
+    },
+    {
+      "id": "webhook-004",
+      "name": "Interview Scheduled Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [100, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "interview-prep",
+        "responseMode": "onReceived",
+        "responseData": "firstEntryJson"
+      },
+      "webhookId": "interview-prep-001"
+    },
+    {
+      "id": "http-040",
+      "name": "Research Company with Brave Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [340, 300],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.search.brave.com/res/v1/web/search?q={{ encodeURIComponent($json.company + ' AI strategy 2025 2026 news earnings') }}&count=5",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept-Encoding",
+              "value": "gzip"
+            },
+            {
+              "name": "X-Subscription-Token",
+              "value": "={{ $vars.BRAVE_API_KEY }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "code-040",
+      "name": "Extract Company Research",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [580, 300],
+      "parameters": {
+        "jsCode": "const searchResults = $input.first().json;\nconst webhookData = $('Interview Scheduled Webhook').first().json;\n\n// Extract top 3 search result snippets for company context\nlet companyContext = '';\nif (searchResults.web && searchResults.web.results) {\n  companyContext = searchResults.web.results\n    .slice(0, 3)\n    .map(r => `${r.title}: ${r.description}`)\n    .join('\\n');\n} else {\n  companyContext = 'Research unavailable — use manual context.';\n}\n\nreturn [{\n  json: {\n    company: webhookData.company,\n    role: webhookData.role,\n    interview_type: webhookData.interview_type,\n    interview_date: webhookData.interview_date,\n    interviewer_names: webhookData.interviewer_names || 'Not provided',\n    notes: webhookData.notes || '',\n    company_context: companyContext\n  }\n}];"
+      }
+    },
+    {
+      "id": "http-041",
+      "name": "Generate Interview Prep with Claude",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [820, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-api-key", "value": "={{ $vars.ANTHROPIC_API_KEY }}" },
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-opus-4-5\",\n  \"max_tokens\": 4000,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"You are an executive interview coach specializing in enterprise AI, program management, and strategic operations roles.\\n\\nCANDIDATE: Prince Tsagli Jr.\\nROLE: {{ $json.role }} at {{ $json.company }}\\nINTERVIEW TYPE: {{ $json.interview_type }}\\nINTERVIEW DATE: {{ $json.interview_date }}\\nINTERVIEWERS: {{ $json.interviewer_names }}\\nNOTES: {{ $json.notes }}\\n\\nCOMPANY CONTEXT (from recent research):\\n{{ $json.company_context }}\\n\\nCANDIDATE'S KEY STORIES (use these to build STAR responses):\\n1. COPILOT ENABLEMENT: Led enterprise Microsoft Copilot enablement at AT&T achieving 25-40% reduction in strategic planning and analysis cycle times across cross-functional operations\\n2. AI FORECASTING MVP: Led AI-assisted forecasting and scenario planning MVP initiative improving scalability and executive-ready strategic outputs\\n3. SOP AI AGENT: Product owner designing AI-assisted SOP execution workflows using agentic AI, Copilot ecosystem, and workflow automation\\n4. TYS TABLE APP: Built AI-native restaurant ordering platform zero-to-deployment using Claude Code, Cursor, Supabase, and Vercel in days\\n5. AMAZON REVENUE: Generated $65,000 in revenue within 90 days through Amazon Marketplace strategy at PJ&T Inc (from zero platform presence)\\n6. COVID CONTINUITY: Supported enterprise operational continuity during COVID-19 — maintained service levels while transitioning distributed teams\\n7. AT&T CHAMPIONS: Selected for AT&T Leadership Champions Program 2026 — high-potential leadership development\\n8. CROSS-FUNCTIONAL LEADERSHIP: 10+ years leading cross-functional initiatives across telecom, finance, e-commerce, customer ops\\n\\nGenerate a comprehensive interview prep document. Return ONLY valid JSON:\\n{\\n  \\\"opening_positioning\\\": \\\"<30-second elevator pitch tailored to this specific role and company>\\\",\\n  \\\"questions\\\": [\\n    {\\n      \\\"question\\\": \\\"<question text>\\\",\\n      \\\"type\\\": \\\"behavioral|technical|strategic|situational\\\",\\n      \\\"why_likely\\\": \\\"<why they'll ask this>\\\",\\n      \\\"star_response\\\": {\\n        \\\"situation\\\": \\\"<2-3 sentences>\\\",\\n        \\\"task\\\": \\\"<1-2 sentences>\\\",\\n        \\\"action\\\": \\\"<3-4 sentences with specific actions>\\\",\\n        \\\"result\\\": \\\"<1-2 sentences quantified where possible>\\\"\\n      }\\n    }\\n  ],\\n  \\\"questions_to_ask_them\\\": [\\n    { \\\"question\\\": \\\"<question>\\\", \\\"why_ask\\\": \\\"<shows what>\\\" }\\n  ],\\n  \\\"company_alignment_points\\\": [\\\"<specific alignment point 1>\\\", \\\"<point 2>\\\", \\\"<point 3>\\\"],\\n  \\\"potential_objections\\\": [\\n    { \\\"objection\\\": \\\"<likely objection>\\\", \\\"reframe\\\": \\\"<how to address it>\\\" }\\n  ],\\n  \\\"salary_negotiation_note\\\": \\\"<specific guidance for this company — target $215K, never go below $150K>\\\",\\n  \\\"day_before_checklist\\\": [\\\"<action1>\\\", \\\"<action2>\\\", \\\"<action3>\\\"]\\n}\\n\\nGenerate exactly 12 questions — a mix of behavioral, strategic, and technical.\"\n    }\n  ]\n}"
+      }
+    },
+    {
+      "id": "code-041",
+      "name": "Parse Interview Prep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1060, 300],
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst claudeText = item.json.content[0].text;\nconst jobData = $('Extract Company Research').first().json;\n\nlet prep = {};\ntry {\n  const cleaned = claudeText.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n  prep = JSON.parse(cleaned);\n} catch(e) {\n  prep = { error: 'Parse failed', raw: claudeText };\n}\n\n// Format questions for Notion\nconst questionsFormatted = (prep.questions || []).map((q, i) => \n  `Q${i+1} [${q.type.toUpperCase()}]: ${q.question}\\n` +\n  `Situation: ${q.star_response?.situation || ''}\\n` +\n  `Task: ${q.star_response?.task || ''}\\n` +\n  `Action: ${q.star_response?.action || ''}\\n` +\n  `Result: ${q.star_response?.result || ''}`\n).join('\\n\\n---\\n\\n');\n\nconst questionsToAsk = (prep.questions_to_ask_them || []).map((q, i) => \n  `${i+1}. ${q.question} [Shows: ${q.why_ask}]`\n).join('\\n');\n\nconst objections = (prep.potential_objections || []).map(o =>\n  `OBJECTION: ${o.objection}\\nREFRAME: ${o.reframe}`\n).join('\\n\\n');\n\nreturn [{\n  json: {\n    company: jobData.company,\n    role: jobData.role,\n    interview_type: jobData.interview_type,\n    interview_date: jobData.interview_date,\n    opening_positioning: prep.opening_positioning || '',\n    questions_formatted: questionsFormatted,\n    questions_to_ask: questionsToAsk,\n    alignment_points: (prep.company_alignment_points || []).join('\\n'),\n    objections_formatted: objections,\n    salary_note: prep.salary_negotiation_note || '',\n    checklist: (prep.day_before_checklist || []).join('\\n'),\n    full_prep_json: JSON.stringify(prep)\n  }\n}];"
+      }
+    },
+    {
+      "id": "notion-040",
+      "name": "Create Interview Prep Page",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [1300, 300],
+      "credentials": {
+        "notionApi": {
+          "id": "notion-career-os",
+          "name": "Notion Career OS"
+        }
+      },
+      "parameters": {
+        "resource": "page",
+        "operation": "create",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $vars.NOTION_JOBS_DB_ID }}",
+          "mode": "id"
+        },
+        "title": "=INTERVIEW PREP: {{ $json.company }} — {{ $json.role }} ({{ $json.interview_date }})",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Company|rich_text",
+              "textContent": "={{ $json.company }}"
+            },
+            {
+              "key": "Status|select",
+              "selectValue": "Interview Scheduled"
+            },
+            {
+              "key": "Interview Type|rich_text",
+              "textContent": "={{ $json.interview_type }}"
+            },
+            {
+              "key": "Interview Date|date",
+              "dateValue": "={{ $json.interview_date }}"
+            }
+          ]
+        },
+        "blockUi": {
+          "blockValues": [
+            {
+              "type": "heading_2",
+              "textContent": "Opening Positioning (30-second pitch)"
+            },
+            {
+              "type": "paragraph",
+              "textContent": "={{ $json.opening_positioning }}"
+            },
+            {
+              "type": "divider"
+            },
+            {
+              "type": "heading_2",
+              "textContent": "Interview Questions & STAR Responses"
+            },
+            {
+              "type": "paragraph",
+              "textContent": "={{ $json.questions_formatted }}"
+            },
+            {
+              "type": "divider"
+            },
+            {
+              "type": "heading_2",
+              "textContent": "Questions to Ask Them"
+            },
+            {
+              "type": "paragraph",
+              "textContent": "={{ $json.questions_to_ask }}"
+            },
+            {
+              "type": "divider"
+            },
+            {
+              "type": "heading_2",
+              "textContent": "Company Alignment Points"
+            },
+            {
+              "type": "paragraph",
+              "textContent": "={{ $json.alignment_points }}"
+            },
+            {
+              "type": "divider"
+            },
+            {
+              "type": "heading_2",
+              "textContent": "Potential Objections & Reframes"
+            },
+            {
+              "type": "paragraph",
+              "textContent": "={{ $json.objections_formatted }}"
+            },
+            {
+              "type": "divider"
+            },
+            {
+              "type": "heading_2",
+              "textContent": "Salary Negotiation Guidance"
+            },
+            {
+              "type": "paragraph",
+              "textContent": "={{ $json.salary_note }}"
+            },
+            {
+              "type": "divider"
+            },
+            {
+              "type": "heading_2",
+              "textContent": "Day-Before Checklist"
+            },
+            {
+              "type": "paragraph",
+              "textContent": "={{ $json.checklist }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "gmail-040",
+      "name": "Send Interview Prep Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1540, 300],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "gmail-career-os",
+          "name": "Gmail Career OS"
+        }
+      },
+      "parameters": {
+        "sendTo": "={{ $vars.YOUR_EMAIL }}",
+        "subject": "=🎤 Interview Prep Ready: {{ $json.company }} — {{ $json.role }} on {{ $json.interview_date }}",
+        "message": "=<h2>Interview Prep Complete</h2><p><strong>Company:</strong> {{ $json.company }}<br><strong>Role:</strong> {{ $json.role }}<br><strong>Date:</strong> {{ $json.interview_date }}<br><strong>Type:</strong> {{ $json.interview_type }}</p><h3>Your Opening Pitch</h3><p>{{ $json.opening_positioning }}</p><h3>Company Alignment Points</h3><p>{{ $json.alignment_points }}</p><h3>Salary Guidance</h3><p>{{ $json.salary_note }}</p><h3>Day-Before Checklist</h3><p>{{ $json.checklist }}</p><p><strong>Full prep doc (all questions + STAR responses) is in Notion.</strong></p>",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Interview Scheduled Webhook": {
+      "main": [
+        [{ "node": "Research Company with Brave Search", "type": "main", "index": 0 }]
+      ]
+    },
+    "Research Company with Brave Search": {
+      "main": [
+        [{ "node": "Extract Company Research", "type": "main", "index": 0 }]
+      ]
+    },
+    "Extract Company Research": {
+      "main": [
+        [{ "node": "Generate Interview Prep with Claude", "type": "main", "index": 0 }]
+      ]
+    },
+    "Generate Interview Prep with Claude": {
+      "main": [
+        [{ "node": "Parse Interview Prep", "type": "main", "index": 0 }]
+      ]
+    },
+    "Parse Interview Prep": {
+      "main": [
+        [{ "node": "Create Interview Prep Page", "type": "main", "index": 0 }]
+      ]
+    },
+    "Create Interview Prep Page": {
+      "main": [
+        [{ "node": "Send Interview Prep Email", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "id": "workflow-004",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "career-compound-engine"
+  },
+  "tags": [{ "name": "career-compound-engine" }, { "name": "execution" }]
+}

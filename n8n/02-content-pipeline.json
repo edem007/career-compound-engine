@@ -1,0 +1,284 @@
+{
+  "name": "02 - LinkedIn Content Pipeline",
+  "nodes": [
+    {
+      "id": "sticky-002",
+      "name": "SETUP NOTES",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-200, 60],
+      "parameters": {
+        "content": "## 02 - LinkedIn Content Pipeline\n\nRuns every weekday at 7 AM.\nGenerates 3 LinkedIn post options using Claude.\nCreates a Notion page for review.\nSends an approval email.\n\n**Approval flow:**\n1. Email arrives at 7 AM with 3 post options\n2. Pick one option and paste it into Notion property: Final Post type Text\n3. Check Approved in Notion\n4. Notion webhook fires\n5. n8n sends a POST THIS NOW Gmail message with the post content and LinkedIn Composer link\n6. Airtable Content table logs the approved post\n\n**Credentials needed:** Claude API, Notion, Airtable, Gmail\n\nBuffer is intentionally not used in the active flow.",
+        "height": 260,
+        "width": 380
+      }
+    },
+    {
+      "id": "sched-002",
+      "name": "Daily 7AM Weekdays",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [100, 300],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * 1-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "code-010",
+      "name": "Set Content Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [320, 300],
+      "parameters": {
+        "jsCode": "// Set the content pillar for today based on day of week\nconst day = new Date().getDay(); // 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri\n\nconst pillars = {\n  1: { pillar: 'Building with AI', type: 'insight', angle: 'Share a real insight from building AI-native products (TYS Table, Career Compound Engine). What you learned by actually shipping, not just experimenting.' },\n  2: { pillar: 'Operational Intelligence', type: 'framework', angle: 'Share a framework, process, or approach you use for AI-assisted planning, automation, or decision-making. Make it practical and specific.' },\n  3: { pillar: 'AI Builder Journey', type: 'story', angle: 'Share what you learned from building real products with Claude Code, Cursor, n8n, Supabase as a business leader, not an engineer. The messy reality of shipping AI products.' },\n  4: { pillar: 'AI Tools & Workflows', type: 'opinion', angle: 'Share a practical take on AI tools, workflows, and automation. What actually works vs. what is overhyped. Real builder perspective.' },\n  5: { pillar: 'Career & AI Strategy', type: 'forward_look', angle: 'Share where AI skills and careers are heading. How non-engineers can build with AI. What matters in the next 12-18 months for AI builders.' }\n};\n\nconst context = pillars[day] || pillars[1];\n\nreturn [{ json: { ...context, date: new Date().toISOString().split('T')[0], dayOfWeek: day } }];"
+      }
+    },
+    {
+      "id": "http-010",
+      "name": "Generate 3 Posts with Claude",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [560, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-api-key", "value": "={{ $vars.ANTHROPIC_API_KEY }}" },
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-sonnet-4-6\",\n  \"max_tokens\": 2500,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"You are a LinkedIn content strategist writing for Prince Tsagli Jr., an AI builder and enterprise operations leader who builds real products with AI tools.\\n\\nBACKGROUND:\\n- Built TYS Table — AI-native restaurant app using Claude Code, Cursor, Supabase, Vercel (live product)\\n- Built the Career Compound Engine — automated career intelligence system using n8n, Claude API, Airtable, Notion\\n- 10+ years enterprise ops across telecom, finance, e-commerce\\n- Hands-on builder: ships AI-native products as a business leader, not an engineer\\n- Texas A&M MBA | SAFe 6 Scrum Master | n8n certified\\n- Focused on the intersection of AI tooling, product building, and operational strategy\\n- Believes in learning by building, not just talking about AI\\n\\nVOICE RULES (never break these):\\n- First-person, direct, practitioner-first\\n- No 'I'm excited to share' or 'Thrilled to announce'\\n- No excessive em dashes or hyphens\\n- Lead with a sharp insight, observation, or question\\n- Short paragraphs, line breaks for readability\\n- Sound like a practitioner, not a consultant selling services\\n- No more than 3 emojis total per post\\n- End with either a question OR a clear takeaway, never both\\n- Max 1,200 characters per post\\n\\nTODAY'S CONTENT PILLAR: {{ $json.pillar }}\\nPOST TYPE: {{ $json.type }}\\nANGLE: {{ $json.angle }}\\n\\nGenerate 3 distinct LinkedIn post options. They should have different hooks, different angles, and different structures. Return ONLY valid JSON:\\n{\\n  \\\"post_1\\\": {\\n    \\\"content\\\": \\\"<full post text>\\\",\\n    \\\"hook\\\": \\\"<first line only>\\\",\\n    \\\"type\\\": \\\"<insight|story|framework|opinion|contrarian>\\\",\\n    \\\"hashtags\\\": [\\\"#tag1\\\", \\\"#tag2\\\", \\\"#tag3\\\"]\\n  },\\n  \\\"post_2\\\": {\\n    \\\"content\\\": \\\"<full post text>\\\",\\n    \\\"hook\\\": \\\"<first line only>\\\",\\n    \\\"type\\\": \\\"<insight|story|framework|opinion|contrarian>\\\",\\n    \\\"hashtags\\\": [\\\"#tag1\\\", \\\"#tag2\\\", \\\"#tag3\\\"]\\n  },\\n  \\\"post_3\\\": {\\n    \\\"content\\\": \\\"<full post text>\\\",\\n    \\\"hook\\\": \\\"<first line only>\\\",\\n    \\\"type\\\": \\\"<insight|story|framework|opinion|contrarian>\\\",\\n    \\\"hashtags\\\": [\\\"#tag1\\\", \\\"#tag2\\\", \\\"#tag3\\\"]\\n  },\\n  \\\"recommended\\\": <1|2|3>,\\n  \\\"recommendation_reason\\\": \\\"<one sentence why>\\\",\\n  \\\"best_posting_time\\\": \\\"<8:30 AM CT|12:00 PM CT|5:00 PM CT>\\\"\\n}\"\n    }\n  ]\n}"
+      }
+    },
+    {
+      "id": "code-011",
+      "name": "Parse Posts Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [800, 300],
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst claudeText = item.json.content[0].text;\nconst context = $('Set Content Context').first().json;\n\nlet posts = {};\ntry {\n  const cleaned = claudeText.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n  posts = JSON.parse(cleaned);\n} catch(e) {\n  return [{ json: { error: 'Failed to parse Claude response', raw: claudeText } }];\n}\n\nconst recommended = posts[`post_${posts.recommended}`];\nconst fullContent1 = posts.post_1.content + '\\n\\n' + posts.post_1.hashtags.join(' ');\nconst fullContent2 = posts.post_2.content + '\\n\\n' + posts.post_2.hashtags.join(' ');\nconst fullContent3 = posts.post_3.content + '\\n\\n' + posts.post_3.hashtags.join(' ');\n\nreturn [{\n  json: {\n    date: context.date,\n    pillar: context.pillar,\n    post_1_content: fullContent1,\n    post_1_hook: posts.post_1.hook,\n    post_1_type: posts.post_1.type,\n    post_2_content: fullContent2,\n    post_2_hook: posts.post_2.hook,\n    post_2_type: posts.post_2.type,\n    post_3_content: fullContent3,\n    post_3_hook: posts.post_3.hook,\n    post_3_type: posts.post_3.type,\n    recommended_number: posts.recommended,\n    recommended_content: recommended.content + '\\n\\n' + recommended.hashtags.join(' '),\n    recommendation_reason: posts.recommendation_reason,\n    best_posting_time: posts.best_posting_time\n  }\n}];"
+      }
+    },
+    {
+      "id": "notion-010",
+      "name": "Create Content Queue Page",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [1040, 300],
+      "credentials": {
+        "notionApi": {
+          "id": "notion-career-os",
+          "name": "Notion Career OS"
+        }
+      },
+      "parameters": {
+        "resource": "page",
+        "operation": "create",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $vars.NOTION_CONTENT_DB_ID }}",
+          "mode": "id"
+        },
+        "title": "=Content {{ $json.date }} — {{ $json.pillar }}",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Pillar|select",
+              "selectValue": "={{ $json.pillar }}"
+            },
+            {
+              "key": "Status|select",
+              "selectValue": "Pending Review"
+            },
+            {
+              "key": "Recommended Post|number",
+              "numberValue": "={{ $json.recommended_number }}"
+            },
+            {
+              "key": "Best Time|rich_text",
+              "textContent": "={{ $json.best_posting_time }}"
+            },
+            {
+              "key": "Approved|checkbox",
+              "checkboxValue": false
+            },
+            {
+              "key": "Post 1 Hook|rich_text",
+              "textContent": "={{ $json.post_1_hook }}"
+            },
+            {
+              "key": "Post 2 Hook|rich_text",
+              "textContent": "={{ $json.post_2_hook }}"
+            },
+            {
+              "key": "Post 3 Hook|rich_text",
+              "textContent": "={{ $json.post_3_hook }}"
+            },
+            {
+              "key": "Post 1 Full|rich_text",
+              "textContent": "={{ $json.post_1_content }}"
+            },
+            {
+              "key": "Post 2 Full|rich_text",
+              "textContent": "={{ $json.post_2_content }}"
+            },
+            {
+              "key": "Post 3 Full|rich_text",
+              "textContent": "={{ $json.post_3_content }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "gmail-010",
+      "name": "Send Approval Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1280, 300],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "gmail-career-os",
+          "name": "Gmail Career OS"
+        }
+      },
+      "parameters": {
+        "sendTo": "={{ $vars.YOUR_EMAIL }}",
+        "subject": "=📝 Today's Content — 3 Options Ready for Approval ({{ $json.pillar }})",
+        "message": "=<h2>LinkedIn Content Options for Today</h2><p><strong>Pillar:</strong> {{ $json.pillar }}<br><strong>Recommended:</strong> Option {{ $json.recommended_number }} — {{ $json.recommendation_reason }}</p><hr/><h3>Option 1 — {{ $json.post_1_type }}</h3><p><strong>Hook:</strong> {{ $json.post_1_hook }}</p><p style='background:#f5f5f5;padding:15px;white-space:pre-wrap;'>{{ $json.post_1_content }}</p><hr/><h3>Option 2 — {{ $json.post_2_type }}</h3><p><strong>Hook:</strong> {{ $json.post_2_hook }}</p><p style='background:#f5f5f5;padding:15px;white-space:pre-wrap;'>{{ $json.post_2_content }}</p><hr/><h3>Option 3 — {{ $json.post_3_type }}</h3><p><strong>Hook:</strong> {{ $json.post_3_hook }}</p><p style='background:#f5f5f5;padding:15px;white-space:pre-wrap;'>{{ $json.post_3_content }}</p><hr/><p>To approve: Open Notion Content Queue, pick your option, edit if needed, check the Approved box.</p><p><em>Best posting time: {{ $json.best_posting_time }}</em></p>",
+        "options": {}
+      }
+    },
+    {
+      "id": "webhook-010",
+      "name": "Post Approved Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [100, 600],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "content-approved",
+        "responseMode": "onReceived",
+        "responseData": "firstEntryJson"
+      },
+      "webhookId": "content-approved-001"
+    },
+    {
+      "id": "gmail-011",
+      "name": "Send Post Ready Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [340, 600],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "gmail-career-os",
+          "name": "Gmail Career OS"
+        }
+      },
+      "parameters": {
+        "sendTo": "={{ $vars.YOUR_EMAIL }}",
+        "subject": "=POST THIS NOW - {{ $json.body.data.properties.Pillar.select.name }}",
+        "message": "=<h2>Your post is approved. Post it now.</h2><div style=\"background:#f0f7ff;border-left:4px solid #0077b5;padding:20px;font-size:15px;line-height:1.8;font-family:Arial,sans-serif;\">{{ $json.body.data.properties[\"Final Post type Text\"].rich_text.map(t => t.plain_text).join(\"\").replace(/\\n/g, \"<br>\") }}</div><br><a href=\"https://www.linkedin.com/feed/?shareActive=true\" style=\"background:#0077b5;color:white;padding:12px 24px;text-decoration:none;border-radius:4px;font-weight:bold;display:inline-block;\">Open LinkedIn Composer</a><p style=\"color:#888;font-size:12px;\">Pillar: {{ $json.body.data.properties.Pillar.select.name }}</p>",
+        "options": {}
+      }
+    },
+    {
+      "id": "airtable-010",
+      "name": "Log to Content Tracker",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "position": [580, 600],
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "airtable-career-os",
+          "name": "Airtable Career OS"
+        }
+      },
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "={{ $vars.AIRTABLE_BASE_ID }}",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Content",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Post Title": "={{ $json.body.data.properties.Pillar.select.name }} - {{ $now.toISODate() }}",
+            "Final Post Content": "={{ $json.body.data.properties[\"Final Post type Text\"].rich_text.map(t => t.plain_text).join(\"\") }}",
+            "Date Scheduled": "={{ $now.toISODate() }}",
+            "Pillar": "={{ $json.body.data.properties.Pillar.select.name }}",
+            "Status": "Scheduled",
+            "Platform": "LinkedIn"
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Daily 7AM Weekdays": {
+      "main": [
+        [{ "node": "Set Content Context", "type": "main", "index": 0 }]
+      ]
+    },
+    "Set Content Context": {
+      "main": [
+        [{ "node": "Generate 3 Posts with Claude", "type": "main", "index": 0 }]
+      ]
+    },
+    "Generate 3 Posts with Claude": {
+      "main": [
+        [{ "node": "Parse Posts Response", "type": "main", "index": 0 }]
+      ]
+    },
+    "Parse Posts Response": {
+      "main": [
+        [{ "node": "Create Content Queue Page", "type": "main", "index": 0 }]
+      ]
+    },
+    "Create Content Queue Page": {
+      "main": [
+        [{ "node": "Send Approval Email", "type": "main", "index": 0 }]
+      ]
+    },
+    "Post Approved Webhook": {
+      "main": [
+        [{ "node": "Send Post Ready Email", "type": "main", "index": 0 }]
+      ]
+    },
+    "Send Post Ready Email": {
+      "main": [
+        [{ "node": "Log to Content Tracker", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "id": "workflow-002",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "career-compound-engine"
+  },
+  "tags": [{ "name": "career-compound-engine" }, { "name": "authority" }]
+}

@@ -1,0 +1,411 @@
+{
+  "name": "01 - Daily Job Intelligence",
+  "nodes": [
+    {
+      "id": "sticky-001",
+      "name": "SETUP NOTES",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-200, 100],
+      "parameters": {
+        "content": "## 01 - Daily Job Intelligence\n\nRuns every weekday at 6 AM.\n\n**Before activating:**\n1. Set credentials: Apify API, Claude API, Airtable, Notion, Gmail\n2. Set n8n Variables: APIFY_API_TOKEN, ANTHROPIC_API_KEY, AIRTABLE_BASE_ID, NOTION_JOBS_DB_ID, YOUR_EMAIL\n3. Test manually first — click 'Execute Workflow'\n4. Check Airtable and Notion for results\n\n**What it does:**\n- Scrapes LinkedIn for AI/Ops/Strategy jobs posted in last 24h\n- Scores each job 1-10 against your profile using Claude\n- Logs all jobs to Airtable\n- Creates Notion alerts for score >= 8\n- Sends daily digest email",
+        "height": 280,
+        "width": 350
+      }
+    },
+    {
+      "id": "sched-001",
+      "name": "Daily 6AM Weekdays",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [100, 300],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 6 * * 1-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "http-001",
+      "name": "Scrape LinkedIn Jobs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [320, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "apify-api",
+          "name": "Apify API"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.apify.com/v2/acts/bebity~linkedin-jobs-scraper/run-sync-get-dataset-items?token={{ $vars.APIFY_API_TOKEN }}&waitForFinish=120",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"keywords\": [\n    \"AI Transformation Program Manager\",\n    \"Enterprise AI Program Manager\",\n    \"AI Chief of Staff\",\n    \"Strategic Operations Manager\",\n    \"AI Strategy Manager\",\n    \"Revenue Operations Lead\",\n    \"Transformation Program Manager\",\n    \"AI Enablement Manager\",\n    \"Enterprise AI Strategy\"\n  ],\n  \"location\": \"United States\",\n  \"rows\": 50,\n  \"publishedAt\": \"r86400\"\n}",
+        "options": {
+          "timeout": 150000
+        }
+      }
+    },
+    {
+      "id": "code-001",
+      "name": "Filter & Deduplicate Jobs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [560, 300],
+      "parameters": {
+        "jsCode": "// Filter and clean job results\nconst jobs = $input.all();\nconst results = [];\n\nfor (const item of jobs) {\n  const job = item.json;\n  \n  // Skip if missing key fields\n  if (!job.title || !job.companyName || !job.jobUrl) continue;\n  \n  // Basic salary filter — skip obvious low-salary roles\n  const titleLower = job.title.toLowerCase();\n  const skipTitles = ['intern', 'junior', 'entry level', 'coordinator i ', 'analyst i '];\n  if (skipTitles.some(t => titleLower.includes(t))) continue;\n  \n  // Tier 1 companies get priority flag\n  const tier1Companies = [\n    'microsoft', 'amazon', 'google', 'salesforce', 'servicenow',\n    'cisco', 'workday', 'oracle', 'sap', 'mckinsey', 'deloitte',\n    'accenture', 'bcg', 'bain', 'at&t', 'meta', 'apple', 'ibm'\n  ];\n  const companyLower = job.companyName.toLowerCase();\n  const isTier1 = tier1Companies.some(c => companyLower.includes(c));\n  \n  results.push({\n    json: {\n      id: job.jobId || job.jobUrl,\n      title: job.title,\n      company: job.companyName,\n      location: job.location || 'Not specified',\n      url: job.jobUrl,\n      description: (job.descriptionHtml || job.description || '').substring(0, 3000),\n      postedAt: job.postedAt || new Date().toISOString(),\n      salary: job.salary || 'Not listed',\n      isTier1,\n      remote: (job.workType || '').toLowerCase().includes('remote') ||\n              (job.location || '').toLowerCase().includes('remote')\n    }\n  });\n}\n\nreturn results;"
+      }
+    },
+    {
+      "id": "split-001",
+      "name": "Process Each Job",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [800, 300],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "http-002",
+      "name": "Score Job with Claude",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1040, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "={{ $vars.ANTHROPIC_API_KEY }}"
+            },
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-opus-4-5\",\n  \"max_tokens\": 1024,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"You are a senior talent strategist evaluating job opportunities for a specific candidate.\\n\\nCANDIDATE PROFILE:\\n- Name: Prince Tsagli Jr.\\n- Current: Lead Strategic Sales Planning Manager, AT&T (since March 2025)\\n- Background: 10+ years enterprise ops, AI transformation, strategic planning, forecasting\\n- Education: Texas A&M MBA, BBA Marketing (UCO)\\n- Certifications: SAFe 6 Scrum Master, Microsoft Copilot suite, n8n automation, Agentic AI, CertNexus AI/ML\\n- Key projects: Copilot enablement (25-40% cycle time reduction), AI-assisted forecasting MVP, SOP AI Agent (product owner), TYS Table app (AI-native product built with Claude Code + Vercel)\\n- Target roles (priority order): 1) AI Transformation PM, 2) Strategic Ops Manager, 3) AI Chief of Staff\\n- Target salary: $150K minimum, $215K ideal, $300K exceptional\\n- Location: Irving TX, open to remote/hybrid\\n\\nJOB POSTING:\\nTitle: {{ $json.title }}\\nCompany: {{ $json.company }}\\nLocation: {{ $json.location }}\\nSalary: {{ $json.salary }}\\nDescription: {{ $json.description }}\\n\\nEvaluate this job and return ONLY valid JSON, no other text:\\n{\\n  \\\"score\\\": <integer 1-10>,\\n  \\\"title_match\\\": \\\"<strong|moderate|weak>\\\",\\n  \\\"salary_indicator\\\": \\\"<above_target|at_target|below_target|unknown>\\\",\\n  \\\"company_tier\\\": \\\"<tier1|tier2|tier3>\\\",\\n  \\\"top_matching_qualifications\\\": [\\\"<item1>\\\", \\\"<item2>\\\", \\\"<item3>\\\"],\\n  \\\"missing_keywords\\\": [\\\"<kw1>\\\", \\\"<kw2>\\\"],\\n  \\\"ats_keywords_to_add\\\": [\\\"<kw1>\\\", \\\"<kw2>\\\", \\\"<kw3>\\\"],\\n  \\\"match_rationale\\\": \\\"<2-3 sentence explanation>\\\",\\n  \\\"priority_flag\\\": <true if score >= 8>,\\n  \\\"recommended_action\\\": \\\"<apply_now|apply_this_week|monitor|skip>\\\"\\n}\"\n    }\n  ]\n}"
+      }
+    },
+    {
+      "id": "code-002",
+      "name": "Parse Claude Score",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1280, 300],
+      "parameters": {
+        "jsCode": "// Parse Claude's JSON response\nconst item = $input.first();\nconst claudeText = item.json.content[0].text;\n\nlet scoring = {};\ntry {\n  // Remove any markdown code blocks if present\n  const cleaned = claudeText.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n  scoring = JSON.parse(cleaned);\n} catch(e) {\n  scoring = {\n    score: 5,\n    title_match: 'unknown',\n    salary_indicator: 'unknown',\n    company_tier: 'tier3',\n    top_matching_qualifications: [],\n    missing_keywords: [],\n    ats_keywords_to_add: [],\n    match_rationale: 'Could not parse scoring',\n    priority_flag: false,\n    recommended_action: 'monitor'\n  };\n}\n\n// Get the original job data from the batch loop context\nconst jobData = $('Filter & Deduplicate Jobs').first().json;\n\nreturn [{\n  json: {\n    ...jobData,\n    score: scoring.score || 5,\n    title_match: scoring.title_match,\n    salary_indicator: scoring.salary_indicator,\n    company_tier: scoring.company_tier,\n    top_matching: scoring.top_matching_qualifications || [],\n    missing_keywords: scoring.missing_keywords || [],\n    ats_keywords: scoring.ats_keywords_to_add || [],\n    match_rationale: scoring.match_rationale,\n    priority_flag: scoring.priority_flag || false,\n    recommended_action: scoring.recommended_action,\n    scored_at: new Date().toISOString()\n  }\n}];"
+      }
+    },
+    {
+      "id": "airtable-001",
+      "name": "Log Job to Airtable",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "position": [1520, 300],
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "airtable-career-os",
+          "name": "Airtable Career OS"
+        }
+      },
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "={{ $vars.AIRTABLE_BASE_ID }}",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Jobs",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Job Title": "={{ $json.title }}",
+            "Company": "={{ $json.company }}",
+            "Location": "={{ $json.location }}",
+            "Score": "={{ $json.score }}",
+            "Status": "New",
+            "Priority": "={{ $json.priority_flag }}",
+            "URL": "={{ $json.url }}",
+            "Salary Listed": "={{ $json.salary }}",
+            "Recommended Action": "={{ $json.recommended_action }}",
+            "ATS Keywords": "={{ $json.ats_keywords.join(', ') }}",
+            "Missing Keywords": "={{ $json.missing_keywords.join(', ') }}",
+            "Match Rationale": "={{ $json.match_rationale }}",
+            "Company Tier": "={{ $json.company_tier }}",
+            "Date Found": "={{ new Date().toISOString().split('T')[0] }}",
+            "Is Remote": "={{ $json.remote }}",
+            "Is Tier 1": "={{ $json.isTier1 }}"
+          }
+        }
+      }
+    },
+    {
+      "id": "if-001",
+      "name": "Score >= 8?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1760, 300],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-001",
+              "leftValue": "={{ $json.score }}",
+              "rightValue": 8,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "notion-001",
+      "name": "Create Notion Alert",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [2000, 200],
+      "credentials": {
+        "notionApi": {
+          "id": "notion-career-os",
+          "name": "Notion Career OS"
+        }
+      },
+      "parameters": {
+        "resource": "page",
+        "operation": "create",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $vars.NOTION_JOBS_DB_ID }}",
+          "mode": "id"
+        },
+        "title": "={{ $json.company }} — {{ $json.title }}",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Company|rich_text",
+              "textContent": "={{ $json.company }}"
+            },
+            {
+              "key": "Score|number",
+              "numberValue": "={{ $json.score }}"
+            },
+            {
+              "key": "Status|select",
+              "selectValue": "New — High Priority"
+            },
+            {
+              "key": "URL|url",
+              "urlValue": "={{ $json.url }}"
+            },
+            {
+              "key": "Recommended Action|select",
+              "selectValue": "={{ $json.recommended_action }}"
+            },
+            {
+              "key": "ATS Keywords|rich_text",
+              "textContent": "={{ $json.ats_keywords.join(', ') }}"
+            },
+            {
+              "key": "Match Rationale|rich_text",
+              "textContent": "={{ $json.match_rationale }}"
+            },
+            {
+              "key": "Date Found|date",
+              "dateValue": "={{ new Date().toISOString() }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "set-001",
+      "name": "Prepare High-Priority Email Data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [2000, 400],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "assign-001",
+              "name": "email_subject",
+              "value": "=🎯 HIGH PRIORITY JOB: {{ $json.company }} — {{ $json.title }} (Score: {{ $json.score }}/10)",
+              "type": "string"
+            },
+            {
+              "id": "assign-002",
+              "name": "email_body",
+              "value": "=<h2>High Priority Job Match</h2><p><strong>Company:</strong> {{ $json.company }}<br><strong>Role:</strong> {{ $json.title }}<br><strong>Score:</strong> {{ $json.score }}/10<br><strong>Location:</strong> {{ $json.location }}<br><strong>Salary:</strong> {{ $json.salary }}</p><p><strong>Why it matches:</strong><br>{{ $json.match_rationale }}</p><p><strong>Top Keywords to Use:</strong><br>{{ $json.ats_keywords.join(', ') }}</p><p><strong>Missing from Resume:</strong><br>{{ $json.missing_keywords.join(', ') }}</p><p><a href='{{ $json.url }}'>View Job Posting →</a></p>",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "gmail-001",
+      "name": "Send Priority Alert Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [2240, 400],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "gmail-career-os",
+          "name": "Gmail Career OS"
+        }
+      },
+      "parameters": {
+        "sendTo": "={{ $vars.YOUR_EMAIL }}",
+        "subject": "={{ $json.email_subject }}",
+        "message": "={{ $json.email_body }}",
+        "options": {
+          "replyTo": "={{ $vars.YOUR_EMAIL }}"
+        }
+      }
+    },
+    {
+      "id": "code-003",
+      "name": "Build Daily Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2240, 600],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Build daily digest from all scored jobs\nconst jobs = $input.all().map(i => i.json);\n\n// Sort by score descending\njobs.sort((a, b) => b.score - a.score);\n\nconst highPriority = jobs.filter(j => j.score >= 8);\nconst medium = jobs.filter(j => j.score >= 6 && j.score < 8);\nconst total = jobs.length;\n\nlet html = `<h1>📊 Daily Job Intelligence — ${new Date().toLocaleDateString('en-US', {weekday: 'long', month: 'long', day: 'numeric'})}</h1>`;\nhtml += `<p><strong>Jobs Analyzed:</strong> ${total} | <strong>High Priority:</strong> ${highPriority.length} | <strong>Worth Reviewing:</strong> ${medium.length}</p><hr/>`;\n\nif (highPriority.length > 0) {\n  html += '<h2>🎯 High Priority (Score 8-10)</h2>';\n  for (const job of highPriority) {\n    html += `<div style=\"border-left: 4px solid #00cc00; padding: 10px; margin: 10px 0;\">`;\n    html += `<strong>${job.company} — ${job.title}</strong> (Score: ${job.score}/10)<br/>`;\n    html += `${job.location} | ${job.salary}<br/>`;\n    html += `<em>${job.match_rationale}</em><br/>`;\n    html += `Keywords: ${job.ats_keywords.join(', ')}<br/>`;\n    html += `<a href=\"${job.url}\">View Job →</a>`;\n    html += '</div>';\n  }\n}\n\nif (medium.length > 0) {\n  html += '<h2>📋 Worth Reviewing (Score 6-7)</h2>';\n  for (const job of medium.slice(0, 5)) {\n    html += `<div style=\"border-left: 4px solid #ffaa00; padding: 10px; margin: 10px 0;\">`;\n    html += `<strong>${job.company} — ${job.title}</strong> (Score: ${job.score}/10)<br/>`;\n    html += `${job.location} | ${job.salary}<br/>`;\n    html += `<a href=\"${job.url}\">View Job →</a>`;\n    html += '</div>';\n  }\n}\n\nhtml += '<hr/><p><em>Career Compound Engine — Daily Intelligence Report</em></p>';\n\nreturn [{ json: { digest_html: html, total_jobs: total, high_priority_count: highPriority.length } }];"
+      }
+    },
+    {
+      "id": "gmail-002",
+      "name": "Send Daily Digest",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [2480, 600],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "gmail-career-os",
+          "name": "Gmail Career OS"
+        }
+      },
+      "parameters": {
+        "sendTo": "={{ $vars.YOUR_EMAIL }}",
+        "subject": "=📊 Daily Job Intel — {{ $json.high_priority_count }} High Priority Matches — {{ new Date().toLocaleDateString() }}",
+        "message": "={{ $json.digest_html }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Daily 6AM Weekdays": {
+      "main": [
+        [{ "node": "Scrape LinkedIn Jobs", "type": "main", "index": 0 }]
+      ]
+    },
+    "Scrape LinkedIn Jobs": {
+      "main": [
+        [{ "node": "Filter & Deduplicate Jobs", "type": "main", "index": 0 }]
+      ]
+    },
+    "Filter & Deduplicate Jobs": {
+      "main": [
+        [{ "node": "Process Each Job", "type": "main", "index": 0 }]
+      ]
+    },
+    "Process Each Job": {
+      "main": [
+        [{ "node": "Score Job with Claude", "type": "main", "index": 0 }]
+      ]
+    },
+    "Score Job with Claude": {
+      "main": [
+        [{ "node": "Parse Claude Score", "type": "main", "index": 0 }]
+      ]
+    },
+    "Parse Claude Score": {
+      "main": [
+        [{ "node": "Log Job to Airtable", "type": "main", "index": 0 }]
+      ]
+    },
+    "Log Job to Airtable": {
+      "main": [
+        [{ "node": "Score >= 8?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Score >= 8?": {
+      "main": [
+        [
+          { "node": "Create Notion Alert", "type": "main", "index": 0 },
+          { "node": "Prepare High-Priority Email Data", "type": "main", "index": 0 }
+        ],
+        [
+          { "node": "Build Daily Digest", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Prepare High-Priority Email Data": {
+      "main": [
+        [{ "node": "Send Priority Alert Email", "type": "main", "index": 0 }]
+      ]
+    },
+    "Send Priority Alert Email": {
+      "main": [
+        [{ "node": "Build Daily Digest", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "id": "workflow-001",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "career-compound-engine"
+  },
+  "tags": [{ "name": "career-compound-engine" }, { "name": "intelligence" }]
+}

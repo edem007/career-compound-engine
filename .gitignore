@@ -1,0 +1,14 @@
+# Local secrets and exports
+.env
+.env.*
+*.key
+*.pem
+
+# n8n/manual exports that may contain credentials
+local-exports/
+secrets/
+
+# OS/editor noise
+Thumbs.db
+Desktop.ini
+.vscode/

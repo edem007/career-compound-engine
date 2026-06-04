@@ -1,0 +1,276 @@
+{
+  "name": "03 - Resume Tailoring Engine",
+  "nodes": [
+    {
+      "id": "sticky-003",
+      "name": "SETUP NOTES",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-200, 60],
+      "parameters": {
+        "content": "## 03 - Resume Tailoring Engine\n\nTriggered two ways:\n1. AUTO: Called by Workflow 01 when a job scores >= 8\n2. MANUAL: POST to webhook with job URL\n\n**Webhook payload format:**\n```json\n{\n  \"job_url\": \"https://linkedin.com/jobs/...\",\n  \"company\": \"Microsoft\",\n  \"title\": \"AI Transformation PM\"\n}\n```\n\n**IMPORTANT:** Store your master resume text in Notion.\nCreate a page called 'Master Resume — Text Version' in your workspace.\nPaste the full text of your resume there.\nCopy that page ID into n8n variable: NOTION_RESUME_PAGE_ID\n\n**Credentials needed:** Claude API, Notion, Gmail",
+        "height": 300,
+        "width": 420
+      }
+    },
+    {
+      "id": "webhook-003",
+      "name": "Resume Tailoring Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [100, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "tailor-resume",
+        "responseMode": "onReceived",
+        "responseData": "firstEntryJson"
+      },
+      "webhookId": "tailor-resume-001"
+    },
+    {
+      "id": "http-030",
+      "name": "Fetch Job Description",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [340, 300],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.job_url }}",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": false,
+              "responseFormat": "text"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "http-031",
+      "name": "Extract Keywords with Claude",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [580, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-api-key", "value": "={{ $vars.ANTHROPIC_API_KEY }}" },
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-opus-4-5\",\n  \"max_tokens\": 1500,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"Extract all important keywords and requirements from this job posting for ATS optimization.\\n\\nJOB POSTING HTML/TEXT:\\n{{ $json.data.substring(0, 5000) }}\\n\\nReturn ONLY valid JSON:\\n{\\n  \\\"required_skills\\\": [\\\"skill1\\\", \\\"skill2\\\"],\\n  \\\"preferred_skills\\\": [\\\"skill1\\\", \\\"skill2\\\"],\\n  \\\"ats_keywords\\\": [\\\"keyword1\\\", \\\"keyword2\\\"],\\n  \\\"tools_mentioned\\\": [\\\"tool1\\\", \\\"tool2\\\"],\\n  \\\"certifications_mentioned\\\": [\\\"cert1\\\"],\\n  \\\"soft_skills\\\": [\\\"skill1\\\", \\\"skill2\\\"],\\n  \\\"industry_terms\\\": [\\\"term1\\\", \\\"term2\\\"],\\n  \\\"seniority_signals\\\": [\\\"phrase1\\\", \\\"phrase2\\\"],\\n  \\\"role_responsibilities\\\": [\\\"resp1\\\", \\\"resp2\\\", \\\"resp3\\\"]\\n}\"\n    }\n  ]\n}"
+      }
+    },
+    {
+      "id": "code-030",
+      "name": "Parse Keywords",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [820, 300],
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst claudeText = item.json.content[0].text;\nconst webhookData = $('Resume Tailoring Webhook').first().json;\n\nlet keywords = {};\ntry {\n  const cleaned = claudeText.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n  keywords = JSON.parse(cleaned);\n} catch(e) {\n  keywords = { required_skills: [], preferred_skills: [], ats_keywords: [], tools_mentioned: [] };\n}\n\nreturn [{\n  json: {\n    job_url: webhookData.job_url,\n    company: webhookData.company,\n    title: webhookData.title,\n    keywords\n  }\n}];"
+      }
+    },
+    {
+      "id": "notion-030",
+      "name": "Get Master Resume",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [1060, 300],
+      "credentials": {
+        "notionApi": {
+          "id": "notion-career-os",
+          "name": "Notion Career OS"
+        }
+      },
+      "parameters": {
+        "resource": "page",
+        "operation": "get",
+        "pageId": {
+          "__rl": true,
+          "value": "={{ $vars.NOTION_RESUME_PAGE_ID }}",
+          "mode": "id"
+        }
+      }
+    },
+    {
+      "id": "http-032",
+      "name": "Tailor Resume with Claude",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1300, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-api-key", "value": "={{ $vars.ANTHROPIC_API_KEY }}" },
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-opus-4-5\",\n  \"max_tokens\": 3000,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"You are an expert ATS optimization specialist and executive resume writer.\\n\\nYou are tailoring a resume for Prince Tsagli Jr. for this specific role:\\nCompany: {{ $('Parse Keywords').first().json.company }}\\nRole: {{ $('Parse Keywords').first().json.title }}\\n\\nJOB KEYWORDS EXTRACTED:\\nRequired Skills: {{ $('Parse Keywords').first().json.keywords.required_skills.join(', ') }}\\nPreferred Skills: {{ $('Parse Keywords').first().json.keywords.preferred_skills.join(', ') }}\\nATS Keywords: {{ $('Parse Keywords').first().json.keywords.ats_keywords.join(', ') }}\\nTools: {{ $('Parse Keywords').first().json.keywords.tools_mentioned.join(', ') }}\\nKey Responsibilities: {{ $('Parse Keywords').first().json.keywords.role_responsibilities.join(', ') }}\\n\\nCURRENT RESUME CONTENT:\\n[Master resume stored in Notion — Prince's resume text is: Lead Strategic Sales Planning Manager at AT&T (March 2025-present) leading enterprise AI transformation, Copilot enablement, strategic planning, forecasting, KPI intelligence. Previous: Analyst Client Services PM at AT&T (2018-2025), Business Consultant at PJ&T ($65K Amazon revenue in 90 days), Senior Business Analyst at Mercer Valve and APMEX, Group 1 Automotive Manager Development Program. MBA Texas A&M. SAFe 6 Scrum Master. Multiple AI/Copilot certifications.]\\n\\nRULES:\\n- Do NOT fabricate experience\\n- Only reframe, reorder, and reword existing experience using the job's language\\n- Replace weak verbs (supported, helped, contributed) with ownership verbs (led, owned, drove, built, designed)\\n- Integrate ATS keywords naturally — do not keyword-stuff\\n- Keep the MBA and SAFe credentials prominent\\n\\nReturn ONLY valid JSON:\\n{\\n  \\\"ats_score_estimate\\\": <integer 0-100>,\\n  \\\"headline_suggestion\\\": \\\"<optimized headline for this role>\\\",\\n  \\\"summary_rewrite\\\": \\\"<3-sentence executive summary using job's language>\\\",\\n  \\\"att_current_bullets_revised\\\": [\\n    \\\"<bullet 1 — rewritten with job keywords>\\\",\\n    \\\"<bullet 2>\\\",\\n    \\\"<bullet 3>\\\",\\n    \\\"<bullet 4>\\\",\\n    \\\"<bullet 5>\\\"\\n  ],\\n  \\\"skills_to_add_to_resume\\\": [\\\"<skill>\\\"],\\n  \\\"keywords_integrated\\\": [\\\"<kw>\\\"],\\n  \\\"keywords_missing_cannot_add\\\": [\\\"<kw>\\\"],\\n  \\\"top_3_changes\\\": [\\\"<change1>\\\", \\\"<change2>\\\", \\\"<change3>\\\"],\\n  \\\"certification_gaps\\\": [\\\"<cert to pursue>\\\"],\\n  \\\"cover_letter_angle\\\": \\\"<1-2 sentence recommendation for cover letter opening>\\\"\\n}\"\n    }\n  ]\n}"
+      }
+    },
+    {
+      "id": "code-031",
+      "name": "Parse Tailoring Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1540, 300],
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst claudeText = item.json.content[0].text;\nconst jobData = $('Parse Keywords').first().json;\n\nlet tailored = {};\ntry {\n  const cleaned = claudeText.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n  tailored = JSON.parse(cleaned);\n} catch(e) {\n  tailored = { ats_score_estimate: 0, error: 'Parse failed', raw: claudeText };\n}\n\nreturn [{\n  json: {\n    company: jobData.company,\n    title: jobData.title,\n    job_url: jobData.job_url,\n    ats_score: tailored.ats_score_estimate,\n    headline: tailored.headline_suggestion,\n    summary: tailored.summary_rewrite,\n    bullets: tailored.att_current_bullets_revised || [],\n    new_skills: tailored.skills_to_add_to_resume || [],\n    keywords_integrated: tailored.keywords_integrated || [],\n    missing_keywords: tailored.keywords_missing_cannot_add || [],\n    top_3_changes: tailored.top_3_changes || [],\n    cert_gaps: tailored.certification_gaps || [],\n    cover_letter_angle: tailored.cover_letter_angle || '',\n    date: new Date().toISOString().split('T')[0]\n  }\n}];"
+      }
+    },
+    {
+      "id": "notion-031",
+      "name": "Create Tailored Resume Page",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [1780, 300],
+      "credentials": {
+        "notionApi": {
+          "id": "notion-career-os",
+          "name": "Notion Career OS"
+        }
+      },
+      "parameters": {
+        "resource": "page",
+        "operation": "create",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $vars.NOTION_RESUMES_DB_ID }}",
+          "mode": "id"
+        },
+        "title": "={{ $json.company }} — {{ $json.title }} ({{ $json.date }})",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Company|rich_text",
+              "textContent": "={{ $json.company }}"
+            },
+            {
+              "key": "Role|rich_text",
+              "textContent": "={{ $json.title }}"
+            },
+            {
+              "key": "ATS Score|number",
+              "numberValue": "={{ $json.ats_score }}"
+            },
+            {
+              "key": "Status|select",
+              "selectValue": "Ready for Review"
+            },
+            {
+              "key": "Job URL|url",
+              "urlValue": "={{ $json.job_url }}"
+            },
+            {
+              "key": "Cover Letter Angle|rich_text",
+              "textContent": "={{ $json.cover_letter_angle }}"
+            },
+            {
+              "key": "Top Changes|rich_text",
+              "textContent": "={{ $json.top_3_changes.join(' | ') }}"
+            },
+            {
+              "key": "Keywords Integrated|rich_text",
+              "textContent": "={{ $json.keywords_integrated.join(', ') }}"
+            },
+            {
+              "key": "Missing Keywords|rich_text",
+              "textContent": "={{ $json.missing_keywords.join(', ') }}"
+            },
+            {
+              "key": "Cert Gaps|rich_text",
+              "textContent": "={{ $json.cert_gaps.join(', ') }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "gmail-030",
+      "name": "Send Resume Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [2020, 300],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "gmail-career-os",
+          "name": "Gmail Career OS"
+        }
+      },
+      "parameters": {
+        "sendTo": "={{ $vars.YOUR_EMAIL }}",
+        "subject": "=📄 Resume Tailored: {{ $json.company }} — {{ $json.title }} | ATS Score: {{ $json.ats_score }}/100",
+        "message": "=<h2>Tailored Resume Ready</h2><p><strong>Company:</strong> {{ $json.company }}<br><strong>Role:</strong> {{ $json.title }}<br><strong>ATS Score:</strong> {{ $json.ats_score }}/100</p><h3>Suggested Headline</h3><p>{{ $json.headline }}</p><h3>Revised Summary</h3><p>{{ $json.summary }}</p><h3>New AT&T Bullets</h3><ul>{{ $json.bullets.map(b => '<li>' + b + '</li>').join('') }}</ul><h3>Top 3 Changes Made</h3><ol>{{ $json.top_3_changes.map(c => '<li>' + c + '</li>').join('') }}</ol><h3>Keywords Integrated</h3><p>{{ $json.keywords_integrated.join(', ') }}</p><h3>Missing Keywords (cannot add honestly)</h3><p>{{ $json.missing_keywords.join(', ') }}</p><h3>Certification Gaps to Address</h3><p>{{ $json.cert_gaps.join(', ') }}</p><h3>Cover Letter Opening Angle</h3><p>{{ $json.cover_letter_angle }}</p><p><a href='{{ $json.job_url }}'>View Original Job Posting →</a></p>",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Resume Tailoring Webhook": {
+      "main": [
+        [{ "node": "Fetch Job Description", "type": "main", "index": 0 }]
+      ]
+    },
+    "Fetch Job Description": {
+      "main": [
+        [{ "node": "Extract Keywords with Claude", "type": "main", "index": 0 }]
+      ]
+    },
+    "Extract Keywords with Claude": {
+      "main": [
+        [{ "node": "Parse Keywords", "type": "main", "index": 0 }]
+      ]
+    },
+    "Parse Keywords": {
+      "main": [
+        [{ "node": "Get Master Resume", "type": "main", "index": 0 }]
+      ]
+    },
+    "Get Master Resume": {
+      "main": [
+        [{ "node": "Tailor Resume with Claude", "type": "main", "index": 0 }]
+      ]
+    },
+    "Tailor Resume with Claude": {
+      "main": [
+        [{ "node": "Parse Tailoring Response", "type": "main", "index": 0 }]
+      ]
+    },
+    "Parse Tailoring Response": {
+      "main": [
+        [{ "node": "Create Tailored Resume Page", "type": "main", "index": 0 }]
+      ]
+    },
+    "Create Tailored Resume Page": {
+      "main": [
+        [{ "node": "Send Resume Alert", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "id": "workflow-003",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "career-compound-engine"
+  },
+  "tags": [{ "name": "career-compound-engine" }, { "name": "execution" }]
+}

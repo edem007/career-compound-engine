@@ -1,0 +1,293 @@
+{
+  "name": "05 - Recruiter Outreach Pipeline",
+  "nodes": [
+    {
+      "id": "sticky-005",
+      "name": "SETUP NOTES",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-200, 60],
+      "parameters": {
+        "content": "## 05 - Recruiter Outreach Pipeline\n\nRuns every Monday at 9 AM.\nIdentifies 10 target recruiters from Apify LinkedIn scrape.\nGenerates personalized messages for each.\nPushes to Notion Outreach Queue for human review.\nYou approve + manually send on LinkedIn.\n\n**HUMAN IN THE LOOP:** You review and approve every message before sending. Never fully automated.\n\n**Target recruiters:**\n- Work at Tier 1 companies (Microsoft, Amazon, Salesforce, etc.)\n- Posted AI/PM/Ops/Strategy roles in past 30 days\n- Are active on LinkedIn (posted recently)\n\n**Note:** Set BRAVE_API_KEY in n8n Variables for the company research node in Workflow 04.",
+        "height": 280,
+        "width": 380
+      }
+    },
+    {
+      "id": "sched-005",
+      "name": "Monday 9AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [100, 300],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * 1"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "http-050",
+      "name": "Scrape Target Recruiters",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [340, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.apify.com/v2/acts/curious_coder~linkedin-people-profile-scraper/run-sync-get-dataset-items?token={{ $vars.APIFY_API_TOKEN }}&waitForFinish=120",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"searchQueries\": [\n    \"AI recruiter Microsoft\",\n    \"talent acquisition Salesforce AI\",\n    \"recruiter Amazon operations\",\n    \"technical recruiter ServiceNow\",\n    \"senior recruiter Google AI strategy\"\n  ],\n  \"maxResults\": 15\n}"
+      }
+    },
+    {
+      "id": "code-050",
+      "name": "Filter & Prepare Recruiter List",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [580, 300],
+      "parameters": {
+        "jsCode": "const recruiters = $input.all();\nconst filtered = [];\n\nconst tier1Companies = [\n  'microsoft', 'amazon', 'google', 'salesforce', 'servicenow',\n  'cisco', 'workday', 'oracle', 'deloitte', 'accenture', 'mckinsey',\n  'ibm', 'sap', 'meta', 'apple', 'nvidia', 'bcg'\n];\n\nfor (const item of recruiters) {\n  const r = item.json;\n  if (!r.fullName || !r.profileUrl) continue;\n  \n  const companyLower = (r.currentCompany || '').toLowerCase();\n  const isTier1 = tier1Companies.some(c => companyLower.includes(c));\n  \n  filtered.push({\n    json: {\n      name: r.fullName,\n      first_name: r.firstName || r.fullName.split(' ')[0],\n      title: r.headline || r.currentTitle || 'Recruiter',\n      company: r.currentCompany || 'Unknown',\n      profile_url: r.profileUrl,\n      is_tier1: isTier1,\n      location: r.location || ''\n    }\n  });\n}\n\n// Sort tier1 to top, take max 10\nfiltered.sort((a, b) => (b.json.is_tier1 ? 1 : 0) - (a.json.is_tier1 ? 1 : 0));\nreturn filtered.slice(0, 10);"
+      }
+    },
+    {
+      "id": "split-050",
+      "name": "Process Each Recruiter",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [820, 300],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "http-051",
+      "name": "Generate Message with Claude",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1060, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-api-key", "value": "={{ $vars.ANTHROPIC_API_KEY }}" },
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-opus-4-5\",\n  \"max_tokens\": 800,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"Write a LinkedIn connection request message from Prince Tsagli Jr. to a recruiter.\\n\\nSENDER: Prince Tsagli Jr.\\n- Lead Strategic Sales Planning Manager at AT&T\\n- Led enterprise Copilot enablement (25-40% cycle time reduction)\\n- AI transformation, strategic planning, program management background\\n- Texas A&M MBA | SAFe 6 Scrum Master\\n- Open to: AI Transformation PM, Strategic Ops, AI Chief of Staff roles\\n- Target salary: $150K+\\n\\nRECIPIENT:\\nName: {{ $json.first_name }} {{ $json.name.split(' ').slice(1).join(' ') }}\\nTitle: {{ $json.title }}\\nCompany: {{ $json.company }}\\n\\nRULES:\\n- Max 300 characters (LinkedIn connection limit)\\n- No 'I hope this message finds you well'\\n- No generic 'I'm interested in opportunities'\\n- Lead with something specific to their company or role\\n- Mention one concrete credential (AT&T + Copilot OR MBA)\\n- End with a soft ask, not a hard pitch\\n- Sound like a peer, not a candidate\\n\\nAlso write a follow-up InMail (if they accept) — max 500 characters, same rules but can be slightly more specific about interest.\\n\\nReturn ONLY valid JSON:\\n{\\n  \\\"connection_request\\\": \\\"<max 300 chars>\\\",\\n  \\\"follow_up_message\\\": \\\"<max 500 chars>\\\",\\n  \\\"personalization_used\\\": \\\"<what specific angle was used>\\\"\\n}\"\n    }\n  ]\n}"
+      }
+    },
+    {
+      "id": "code-051",
+      "name": "Parse & Combine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1300, 300],
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst claudeText = item.json.content[0].text;\nconst recruiterData = $('Filter & Prepare Recruiter List').first().json;\n\nlet messages = {};\ntry {\n  const cleaned = claudeText.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n  messages = JSON.parse(cleaned);\n} catch(e) {\n  messages = { connection_request: 'Parse error', follow_up_message: '', personalization_used: '' };\n}\n\nreturn [{\n  json: {\n    name: recruiterData.name,\n    first_name: recruiterData.first_name,\n    title: recruiterData.title,\n    company: recruiterData.company,\n    profile_url: recruiterData.profile_url,\n    is_tier1: recruiterData.is_tier1,\n    connection_request: messages.connection_request,\n    follow_up_message: messages.follow_up_message,\n    personalization_used: messages.personalization_used,\n    char_count: (messages.connection_request || '').length,\n    status: 'Pending Review',\n    week_of: new Date().toISOString().split('T')[0]\n  }\n}];"
+      }
+    },
+    {
+      "id": "notion-050",
+      "name": "Add to Outreach Queue",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [1540, 300],
+      "credentials": {
+        "notionApi": {
+          "id": "notion-career-os",
+          "name": "Notion Career OS"
+        }
+      },
+      "parameters": {
+        "resource": "page",
+        "operation": "create",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $vars.NOTION_REPORTS_DB_ID }}",
+          "mode": "id"
+        },
+        "title": "={{ $json.name }} — {{ $json.company }}",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Company|rich_text",
+              "textContent": "={{ $json.company }}"
+            },
+            {
+              "key": "Title|rich_text",
+              "textContent": "={{ $json.title }}"
+            },
+            {
+              "key": "LinkedIn URL|url",
+              "urlValue": "={{ $json.profile_url }}"
+            },
+            {
+              "key": "Status|select",
+              "selectValue": "Pending Review"
+            },
+            {
+              "key": "Tier 1|checkbox",
+              "checkboxValue": "={{ $json.is_tier1 }}"
+            },
+            {
+              "key": "Connection Message|rich_text",
+              "textContent": "={{ $json.connection_request }}"
+            },
+            {
+              "key": "Follow-Up Message|rich_text",
+              "textContent": "={{ $json.follow_up_message }}"
+            },
+            {
+              "key": "Char Count|number",
+              "numberValue": "={{ $json.char_count }}"
+            },
+            {
+              "key": "Personalization|rich_text",
+              "textContent": "={{ $json.personalization_used }}"
+            },
+            {
+              "key": "Week Of|date",
+              "dateValue": "={{ $json.week_of }}"
+            },
+            {
+              "key": "Approved|checkbox",
+              "checkboxValue": false
+            },
+            {
+              "key": "Message Sent|checkbox",
+              "checkboxValue": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "airtable-050",
+      "name": "Log to Outreach Tracker",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "position": [1780, 300],
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "airtable-career-os",
+          "name": "Airtable Career OS"
+        }
+      },
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "={{ $vars.AIRTABLE_BASE_ID }}",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Outreach",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Name": "={{ $json.name }}",
+            "Company": "={{ $json.company }}",
+            "Title": "={{ $json.title }}",
+            "LinkedIn URL": "={{ $json.profile_url }}",
+            "Status": "Pending Review",
+            "Is Tier 1": "={{ $json.is_tier1 }}",
+            "Week Of": "={{ $json.week_of }}",
+            "Connection Message": "={{ $json.connection_request }}",
+            "Approved": false,
+            "Message Sent": false
+          }
+        }
+      }
+    },
+    {
+      "id": "gmail-050",
+      "name": "Send Weekly Outreach Batch Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1780, 500],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "gmail-career-os",
+          "name": "Gmail Career OS"
+        }
+      },
+      "parameters": {
+        "sendTo": "={{ $vars.YOUR_EMAIL }}",
+        "subject": "=📬 Weekly Recruiter Outreach Batch Ready — Review 10 Contacts in Notion",
+        "message": "=<h2>This Week's Recruiter Outreach Batch</h2><p>10 recruiter profiles + personalized messages are ready for your review in Notion.</p><p><strong>Process:</strong><br>1. Open Notion Outreach Queue<br>2. Review each message<br>3. Edit if needed<br>4. Check 'Approved' checkbox<br>5. Manually send on LinkedIn (copy-paste)</p><p><em>Remember: You review every message before sending. Quality over speed.</em></p>",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Monday 9AM": {
+      "main": [
+        [{ "node": "Scrape Target Recruiters", "type": "main", "index": 0 }]
+      ]
+    },
+    "Scrape Target Recruiters": {
+      "main": [
+        [{ "node": "Filter & Prepare Recruiter List", "type": "main", "index": 0 }]
+      ]
+    },
+    "Filter & Prepare Recruiter List": {
+      "main": [
+        [{ "node": "Process Each Recruiter", "type": "main", "index": 0 }]
+      ]
+    },
+    "Process Each Recruiter": {
+      "main": [
+        [{ "node": "Generate Message with Claude", "type": "main", "index": 0 }]
+      ]
+    },
+    "Generate Message with Claude": {
+      "main": [
+        [{ "node": "Parse & Combine", "type": "main", "index": 0 }]
+      ]
+    },
+    "Parse & Combine": {
+      "main": [
+        [
+          { "node": "Add to Outreach Queue", "type": "main", "index": 0 },
+          { "node": "Log to Outreach Tracker", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Log to Outreach Tracker": {
+      "main": [
+        [{ "node": "Send Weekly Outreach Batch Email", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "id": "workflow-005",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "career-compound-engine"
+  },
+  "tags": [{ "name": "career-compound-engine" }, { "name": "authority" }]
+}

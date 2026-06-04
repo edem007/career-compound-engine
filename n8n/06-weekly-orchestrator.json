@@ -1,0 +1,319 @@
+{
+  "name": "06 - Weekly Orchestrator & KPI Review",
+  "nodes": [
+    {
+      "id": "sticky-006",
+      "name": "SETUP NOTES",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-200, 60],
+      "parameters": {
+        "content": "## 06 - Weekly Orchestrator\n\nRuns every Sunday at 8 AM.\n\nPulls all weekly data from Airtable.\nCalculates KPIs.\nClaude analyzes performance and recommends priority shifts.\nCreates weekly report in Notion.\nSends Sunday review email.\n\n**This is the compound layer.**\nIt reads signals across all other workflows and tells you\nwhere to focus your energy in the coming week.\n\n**KPIs tracked:**\n- Applications sent & response rate\n- LinkedIn profile views & follower growth\n- Content engagement rate\n- Recruiter inbound messages\n- Interview conversion rate\n- Outreach response rate",
+        "height": 280,
+        "width": 360
+      }
+    },
+    {
+      "id": "sched-006",
+      "name": "Sunday 8AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [100, 300],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * 0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "airtable-060",
+      "name": "Get Weekly Jobs Data",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "position": [340, 200],
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "airtable-career-os",
+          "name": "Airtable Career OS"
+        }
+      },
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "={{ $vars.AIRTABLE_BASE_ID }}",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Jobs",
+          "mode": "name"
+        },
+        "filterByFormula": "=AND(IS_AFTER({Date Found}, DATEADD(TODAY(), -7, 'days')))",
+        "returnAll": true
+      }
+    },
+    {
+      "id": "airtable-061",
+      "name": "Get Weekly Content Data",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "position": [340, 380],
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "airtable-career-os",
+          "name": "Airtable Career OS"
+        }
+      },
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "={{ $vars.AIRTABLE_BASE_ID }}",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Content",
+          "mode": "name"
+        },
+        "filterByFormula": "=AND(IS_AFTER({Date Scheduled}, DATEADD(TODAY(), -7, 'days')))",
+        "returnAll": true
+      }
+    },
+    {
+      "id": "airtable-062",
+      "name": "Get Weekly Outreach Data",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "position": [340, 560],
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "airtable-career-os",
+          "name": "Airtable Career OS"
+        }
+      },
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "={{ $vars.AIRTABLE_BASE_ID }}",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Outreach",
+          "mode": "name"
+        },
+        "filterByFormula": "=AND(IS_AFTER({Week Of}, DATEADD(TODAY(), -7, 'days')))",
+        "returnAll": true
+      }
+    },
+    {
+      "id": "code-060",
+      "name": "Calculate Weekly KPIs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [620, 380],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Aggregate data from all three Airtable queries\n// In production, use $('Get Weekly Jobs Data').all(), etc.\n\nconst jobsData = $('Get Weekly Jobs Data').all().map(i => i.json);\nconst contentData = $('Get Weekly Content Data').all().map(i => i.json);\nconst outreachData = $('Get Weekly Outreach Data').all().map(i => i.json);\n\n// Jobs KPIs\nconst totalJobsFound = jobsData.length;\nconst highPriorityJobs = jobsData.filter(j => j['Score'] >= 8).length;\nconst applied = jobsData.filter(j => j['Status'] === 'Applied').length;\nconst interviews = jobsData.filter(j => j['Status'] === 'Interview').length;\nconst responses = jobsData.filter(j => ['Interview', 'Replied', 'Phone Screen'].includes(j['Status'])).length;\nconst applicationResponseRate = applied > 0 ? Math.round((responses / applied) * 100) : 0;\nconst interviewConversionRate = applied > 0 ? Math.round((interviews / applied) * 100) : 0;\n\n// Content KPIs\nconst postsScheduled = contentData.length;\nconst postsPublished = contentData.filter(c => c['Status'] === 'Posted').length;\nconst avgEngagement = contentData.reduce((sum, c) => sum + (c['Engagement'] || 0), 0) / (postsPublished || 1);\n\n// Outreach KPIs\nconst outreachSent = outreachData.filter(o => o['Message Sent'] === true).length;\nconst outreachResponded = outreachData.filter(o => ['Connected', 'Replied', 'Meeting Booked'].includes(o['Status'])).length;\nconst outreachResponseRate = outreachSent > 0 ? Math.round((outreachResponded / outreachSent) * 100) : 0;\n\n// Signal detection for orchestrator recommendations\nconst signals = [];\n\nif (outreachResponseRate < 20 && outreachSent > 3) {\n  signals.push({ signal: 'LOW_OUTREACH_RESPONSE', severity: 'high', metric: outreachResponseRate + '%' });\n}\nif (postsPublished < 3) {\n  signals.push({ signal: 'LOW_POSTING_FREQUENCY', severity: 'medium', metric: postsPublished + ' posts' });\n}\nif (applicationResponseRate < 15 && applied >= 3) {\n  signals.push({ signal: 'LOW_APPLICATION_CONVERSION', severity: 'high', metric: applicationResponseRate + '%' });\n}\nif (highPriorityJobs > 5 && applied < 3) {\n  signals.push({ signal: 'HIGH_OPPORTUNITY_LOW_ACTION', severity: 'high', metric: highPriorityJobs + ' jobs, only ' + applied + ' applied' });\n}\nif (avgEngagement > 50) {\n  signals.push({ signal: 'HIGH_CONTENT_ENGAGEMENT', severity: 'positive', metric: avgEngagement.toFixed(0) + ' avg engagement' });\n}\n\nreturn [{\n  json: {\n    week_of: new Date().toISOString().split('T')[0],\n    // Jobs\n    total_jobs_found: totalJobsFound,\n    high_priority_jobs: highPriorityJobs,\n    applications_sent: applied,\n    responses_received: responses,\n    interviews_scheduled: interviews,\n    application_response_rate: applicationResponseRate,\n    interview_conversion_rate: interviewConversionRate,\n    // Content\n    posts_scheduled: postsScheduled,\n    posts_published: postsPublished,\n    avg_engagement: Math.round(avgEngagement),\n    // Outreach\n    outreach_sent: outreachSent,\n    outreach_responded: outreachResponded,\n    outreach_response_rate: outreachResponseRate,\n    // Signals\n    signals_detected: signals,\n    signals_count: signals.length\n  }\n}];"
+      }
+    },
+    {
+      "id": "http-060",
+      "name": "Orchestrator Analysis with Claude",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 380],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-api-key", "value": "={{ $vars.ANTHROPIC_API_KEY }}" },
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-opus-4-5\",\n  \"max_tokens\": 2000,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"You are a strategic career advisor reviewing weekly performance data for Prince Tsagli Jr., who is running a systematic career search targeting AI Transformation PM and Strategic Ops roles at $150K-$215K+.\\n\\nWEEKLY KPI REPORT:\\n\\nJOB INTELLIGENCE:\\n- Jobs Found: {{ $json.total_jobs_found }}\\n- High Priority (8+): {{ $json.high_priority_jobs }}\\n- Applications Sent: {{ $json.applications_sent }}\\n- Responses Received: {{ $json.responses_received }}\\n- Interviews Scheduled: {{ $json.interviews_scheduled }}\\n- Application Response Rate: {{ $json.application_response_rate }}%\\n- Interview Conversion Rate: {{ $json.interview_conversion_rate }}%\\n\\nAUTHORITY BUILDING:\\n- Posts Published: {{ $json.posts_published }}\\n- Avg Engagement: {{ $json.avg_engagement }}\\n\\nRECRUITER OUTREACH:\\n- Outreach Sent: {{ $json.outreach_sent }}\\n- Responses: {{ $json.outreach_responded }}\\n- Response Rate: {{ $json.outreach_response_rate }}%\\n\\nSIGNALS DETECTED: {{ JSON.stringify($json.signals_detected) }}\\n\\nTARGET KPIs:\\n- Application response rate target: >25%\\n- Posting frequency target: 5 posts/week\\n- Outreach response rate target: >25%\\n- Interview target: 2+ per month\\n\\nProvide a strategic weekly review. Return ONLY valid JSON:\\n{\\n  \\\"overall_grade\\\": \\\"<A|B|C|D — honest assessment>\\\",\\n  \\\"headline_insight\\\": \\\"<single most important observation from the data>\\\",\\n  \\\"what_is_working\\\": [\\\"<item1>\\\", \\\"<item2>\\\"],\\n  \\\"what_needs_attention\\\": [\\\"<item1>\\\", \\\"<item2>\\\"],\\n  \\\"priority_shift_recommendations\\\": [\\n    {\\n      \\\"trigger\\\": \\\"<what signal triggered this>\\\",\\n      \\\"action\\\": \\\"<specific recommended action>\\\",\\n      \\\"why\\\": \\\"<rationale>\\\"\\n    }\\n  ],\\n  \\\"this_week_top_3_actions\\\": [\\\"<action1>\\\", \\\"<action2>\\\", \\\"<action3>\\\"],\\n  \\\"on_track_for_target\\\": <true|false>,\\n  \\\"trajectory_note\\\": \\\"<1-2 sentences on overall trajectory toward $215K target role>\\\"\\n}\"\n    }\n  ]\n}"
+      }
+    },
+    {
+      "id": "code-061",
+      "name": "Parse Orchestrator Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1140, 380],
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst claudeText = item.json.content[0].text;\nconst kpiData = $('Calculate Weekly KPIs').first().json;\n\nlet analysis = {};\ntry {\n  const cleaned = claudeText.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n  analysis = JSON.parse(cleaned);\n} catch(e) {\n  analysis = { overall_grade: 'N/A', headline_insight: 'Could not parse analysis', this_week_top_3_actions: [] };\n}\n\nconst recommendations = (analysis.priority_shift_recommendations || []).map(r =>\n  `TRIGGER: ${r.trigger}\\nACTION: ${r.action}\\nWHY: ${r.why}`\n).join('\\n\\n');\n\nreturn [{\n  json: {\n    ...kpiData,\n    grade: analysis.overall_grade,\n    headline: analysis.headline_insight,\n    working: (analysis.what_is_working || []).join('\\n'),\n    attention: (analysis.what_needs_attention || []).join('\\n'),\n    recommendations_formatted: recommendations,\n    top_3_actions: analysis.this_week_top_3_actions || [],\n    on_track: analysis.on_track_for_target,\n    trajectory: analysis.trajectory_note || ''\n  }\n}];"
+      }
+    },
+    {
+      "id": "notion-060",
+      "name": "Create Weekly Report Page",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [1380, 380],
+      "credentials": {
+        "notionApi": {
+          "id": "notion-career-os",
+          "name": "Notion Career OS"
+        }
+      },
+      "parameters": {
+        "resource": "page",
+        "operation": "create",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $vars.NOTION_REPORTS_DB_ID }}",
+          "mode": "id"
+        },
+        "title": "=Weekly Report — {{ $json.week_of }} (Grade: {{ $json.grade }})",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Week Of|date",
+              "dateValue": "={{ $json.week_of }}"
+            },
+            {
+              "key": "Grade|select",
+              "selectValue": "={{ $json.grade }}"
+            },
+            {
+              "key": "Applications Sent|number",
+              "numberValue": "={{ $json.applications_sent }}"
+            },
+            {
+              "key": "Interviews|number",
+              "numberValue": "={{ $json.interviews_scheduled }}"
+            },
+            {
+              "key": "Posts Published|number",
+              "numberValue": "={{ $json.posts_published }}"
+            },
+            {
+              "key": "Outreach Sent|number",
+              "numberValue": "={{ $json.outreach_sent }}"
+            },
+            {
+              "key": "On Track|checkbox",
+              "checkboxValue": "={{ $json.on_track }}"
+            },
+            {
+              "key": "Headline Insight|rich_text",
+              "textContent": "={{ $json.headline }}"
+            }
+          ]
+        },
+        "blockUi": {
+          "blockValues": [
+            { "type": "heading_2", "textContent": "This Week's Headline" },
+            { "type": "paragraph", "textContent": "={{ $json.headline }}" },
+            { "type": "divider" },
+            { "type": "heading_2", "textContent": "Top 3 Actions This Week" },
+            { "type": "paragraph", "textContent": "=1. {{ $json.top_3_actions[0] }}\\n2. {{ $json.top_3_actions[1] }}\\n3. {{ $json.top_3_actions[2] }}" },
+            { "type": "divider" },
+            { "type": "heading_2", "textContent": "What's Working" },
+            { "type": "paragraph", "textContent": "={{ $json.working }}" },
+            { "type": "heading_2", "textContent": "Needs Attention" },
+            { "type": "paragraph", "textContent": "={{ $json.attention }}" },
+            { "type": "divider" },
+            { "type": "heading_2", "textContent": "Priority Shift Recommendations" },
+            { "type": "paragraph", "textContent": "={{ $json.recommendations_formatted }}" },
+            { "type": "divider" },
+            { "type": "heading_2", "textContent": "Trajectory Note" },
+            { "type": "paragraph", "textContent": "={{ $json.trajectory }}" },
+            { "type": "divider" },
+            { "type": "heading_2", "textContent": "Raw KPIs" },
+            { "type": "paragraph", "textContent": "=Jobs Found: {{ $json.total_jobs_found }} | High Priority: {{ $json.high_priority_jobs }}\\nApplications: {{ $json.applications_sent }} | Response Rate: {{ $json.application_response_rate }}%\\nInterviews: {{ $json.interviews_scheduled }} | Conversion: {{ $json.interview_conversion_rate }}%\\nPosts: {{ $json.posts_published }} | Avg Engagement: {{ $json.avg_engagement }}\\nOutreach: {{ $json.outreach_sent }} | Response Rate: {{ $json.outreach_response_rate }}%" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "gmail-060",
+      "name": "Send Sunday Review Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1620, 380],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "gmail-career-os",
+          "name": "Gmail Career OS"
+        }
+      },
+      "parameters": {
+        "sendTo": "={{ $vars.YOUR_EMAIL }}",
+        "subject": "=📊 Weekly Career Review — Grade: {{ $json.grade }} | Week of {{ $json.week_of }}",
+        "message": "=<h1>Weekly Career Compound Review</h1><h2>Grade: {{ $json.grade }} | {{ $json.on_track ? '✅ On Track' : '⚠️ Needs Adjustment' }}</h2><p><em>{{ $json.headline }}</em></p><hr/><h3>🎯 Top 3 Actions This Week</h3><ol><li>{{ $json.top_3_actions[0] }}</li><li>{{ $json.top_3_actions[1] }}</li><li>{{ $json.top_3_actions[2] }}</li></ol><hr/><h3>📈 Weekly KPIs</h3><table border='1' cellpadding='8'><tr><th>Metric</th><th>This Week</th><th>Target</th></tr><tr><td>Applications Sent</td><td>{{ $json.applications_sent }}</td><td>4-5</td></tr><tr><td>Response Rate</td><td>{{ $json.application_response_rate }}%</td><td>>25%</td></tr><tr><td>Interviews</td><td>{{ $json.interviews_scheduled }}</td><td>2/month</td></tr><tr><td>Posts Published</td><td>{{ $json.posts_published }}</td><td>5</td></tr><tr><td>Outreach Sent</td><td>{{ $json.outreach_sent }}</td><td>10</td></tr><tr><td>Outreach Response</td><td>{{ $json.outreach_response_rate }}%</td><td>>25%</td></tr></table><hr/><h3>✅ What's Working</h3><p>{{ $json.working }}</p><h3>⚠️ Needs Attention</h3><p>{{ $json.attention }}</p><h3>🔄 Priority Shifts</h3><p>{{ $json.recommendations_formatted }}</p><hr/><h3>Trajectory</h3><p>{{ $json.trajectory }}</p><p><em>Full report with recommendations in Notion.</em></p>",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Sunday 8AM": {
+      "main": [
+        [
+          { "node": "Get Weekly Jobs Data", "type": "main", "index": 0 },
+          { "node": "Get Weekly Content Data", "type": "main", "index": 0 },
+          { "node": "Get Weekly Outreach Data", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Get Weekly Jobs Data": {
+      "main": [
+        [{ "node": "Calculate Weekly KPIs", "type": "main", "index": 0 }]
+      ]
+    },
+    "Get Weekly Content Data": {
+      "main": [
+        [{ "node": "Calculate Weekly KPIs", "type": "main", "index": 1 }]
+      ]
+    },
+    "Get Weekly Outreach Data": {
+      "main": [
+        [{ "node": "Calculate Weekly KPIs", "type": "main", "index": 2 }]
+      ]
+    },
+    "Calculate Weekly KPIs": {
+      "main": [
+        [{ "node": "Orchestrator Analysis with Claude", "type": "main", "index": 0 }]
+      ]
+    },
+    "Orchestrator Analysis with Claude": {
+      "main": [
+        [{ "node": "Parse Orchestrator Report", "type": "main", "index": 0 }]
+      ]
+    },
+    "Parse Orchestrator Report": {
+      "main": [
+        [{ "node": "Create Weekly Report Page", "type": "main", "index": 0 }]
+      ]
+    },
+    "Create Weekly Report Page": {
+      "main": [
+        [{ "node": "Send Sunday Review Email", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "id": "workflow-006",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "career-compound-engine"
+  },
+  "tags": [{ "name": "career-compound-engine" }, { "name": "orchestrator" }]
+}
